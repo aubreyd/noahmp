@@ -115,7 +115,8 @@ contains
                                                 SNOWCOMPACT_P3_AR24, SNOWCOMPACT_Up_AR24, SCFm1_AR25, SCFm2_AR25,            &
                                                 SCfac1_AR25, SCfac2_AR25,                                                    &
                                                 WSLMAX, ROUS, CMIC, SNOWDEN_MAX, CLASS_ALB_REF, CLASS_SNO_AGE, CLASS_ALB_NEW,&
-                                                PSIWLT, Z0SOIL, Z0LAKE, WCAP
+                                                PSIWLT, Z0SOIL, Z0LAKE, WCAP,                                                &
+                                                IMPERV_URBAN, SCAMAX
     namelist / noahmp_global_parameters /       CO2, O2, TIMEAN, FSATMX, Z0SNO, SSI, SNOW_RET_FAC ,SNOW_EMIS, SWEMX, TAU0,   &
                                                 GRAIN_GROWTH, EXTRA_GROWTH, DIRT_SOOT, BATS_COSZ, BATS_VIS_NEW,              &
                                                 BATS_NIR_NEW, BATS_VIS_AGE, BATS_NIR_AGE, BATS_VIS_DIR, BATS_NIR_DIR,        &
@@ -125,7 +126,8 @@ contains
                                                 SNOWCOMPACT_P3_AR24, SNOWCOMPACT_Up_AR24, SCFm1_AR25, SCFm2_AR25,            &
                                                 SCfac1_AR25, SCfac2_AR25,                                                    &
                                                 WSLMAX, ROUS, CMIC, SNOWDEN_MAX, CLASS_ALB_REF, CLASS_SNO_AGE, CLASS_ALB_NEW,&
-                                                PSIWLT, Z0SOIL, Z0LAKE, WCAP
+                                                PSIWLT, Z0SOIL, Z0LAKE, WCAP,                                                &
+                                                IMPERV_URBAN, SCAMAX
 
     ! irrigation parameters
     integer                                  :: IRR_HAR
@@ -543,6 +545,8 @@ contains
     NoahmpIO%SCfac2_AR25_TABLE         = undefined_real
     NoahmpIO%SNLIQMAXFRAC_TABLE        = undefined_real
     NoahmpIO%SWEMAXGLA_TABLE           = undefined_real
+    NoahmpIO%IMPERV_URBAN_TABLE        = undefined_real
+    NoahmpIO%SCAMAX_TABLE              = undefined_real
     NoahmpIO%WSLMAX_TABLE              = undefined_real
     NoahmpIO%ROUS_TABLE                = undefined_real
     NoahmpIO%CMIC_TABLE                = undefined_real
@@ -934,6 +938,9 @@ contains
     if (ierr /= 0) then
        write(*,'("WARNING: Cannot find file NoahmpTable.TBL")')
     endif
+    ! WRF-Hydro parameters; defaults keep older tables without them readable
+    IMPERV_URBAN = 0.95
+    SCAMAX       = 1.0
     read(15,noahmp_global_parameters)
     close(15)
 
@@ -978,6 +985,8 @@ contains
     NoahmpIO%SCfac2_AR25_TABLE         = SCfac2_AR25
     NoahmpIO%SNLIQMAXFRAC_TABLE        = SNLIQMAXFRAC
     NoahmpIO%SWEMAXGLA_TABLE           = SWEMAXGLA
+    NoahmpIO%IMPERV_URBAN_TABLE        = IMPERV_URBAN
+    NoahmpIO%SCAMAX_TABLE              = SCAMAX
     NoahmpIO%WSLMAX_TABLE              = WSLMAX
     NoahmpIO%ROUS_TABLE                = ROUS
     NoahmpIO%CMIC_TABLE                = CMIC

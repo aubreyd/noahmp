@@ -932,6 +932,8 @@ module NoahmpIOVarType
     real(kind=kind_noahmp)                                 :: SCfac2_AR25_TABLE         ! SCfac2 parameter for ground SCF from AR2025
     real(kind=kind_noahmp)                                 :: SNLIQMAXFRAC_TABLE        ! maximum liquid water fraction in snow
     real(kind=kind_noahmp)                                 :: SWEMAXGLA_TABLE           ! Maximum SWE allowed at glaciers (mm)
+    real(kind=kind_noahmp)                                 :: IMPERV_URBAN_TABLE        ! WRF-Hydro: impervious fraction of urban cells without SPATIAL_SOIL [0-1]
+    real(kind=kind_noahmp)                                 :: SCAMAX_TABLE              ! WRF-Hydro: maximum snow covered area fraction (legacy physics) [0-1]
     real(kind=kind_noahmp)                                 :: WSLMAX_TABLE              ! maximum lake water storage (mm)
     real(kind=kind_noahmp)                                 :: ROUS_TABLE                ! specific yield [-] for Niu et al. 2007 groundwater scheme
     real(kind=kind_noahmp)                                 :: CMIC_TABLE                ! microprore content (0.0-1.0), 0.0: close to free drainage
