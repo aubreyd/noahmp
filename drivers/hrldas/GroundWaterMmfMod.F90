@@ -28,10 +28,19 @@ contains
                                 DEEPRECH  ,QSPRING  ,QSLAT   ,QRFS ,QSPRINGS  ,RECH  ,& !inout
                                 ids,ide, jds,jde, kds,kde,                    &
                                 ims,ime, jms,jme, kms,kme,                    &
-                                its,ite, jts,jte, kts,kte                     )
+                                its,ite, jts,jte, kts,kte                     &
+                               ,SMCMAX3D  ,BEXP3D   ,PSISAT3D ,DKSAT3D       )   !optional in
 
 ! ----------------------------------------------------------------------
 !  USE NOAHMP_TABLES, ONLY: BEXP_TABLE, DKSAT_TABLE, SMCMAX_TABLE,PSISAT_TABLE, SMCWLT_TABLE
+!
+! SMCMAX3D, BEXP3D, PSISAT3D, DKSAT3D (optional, all four or none): per-layer
+! soil parameters used by the land model column (WRF-Hydro SPATIAL_SOIL).
+! When present, the water table update uses each layer's porosity and the
+! groundwater below the resolved soil uses the bottom layer's parameters, so
+! MMF and the column agree on saturation. When absent, the soil-type table
+! values are used for the whole column, as before. Lateral flow still uses
+! the table conductivity (scaled by the soil-type KLATFACTOR).
 ! ----------------------------------------------------------------------
   IMPLICIT NONE
 ! ----------------------------------------------------------------------
@@ -56,6 +65,8 @@ contains
     REAL(kind=kind_noahmp),     DIMENSION( ims:ime , 1:nsoil, jms:jme ), &
          &    INTENT(IN)      ::                        SMOISEQ
     REAL(kind=kind_noahmp),     DIMENSION(1:nsoil), INTENT(IN)     ::         DZS
+    REAL(kind=kind_noahmp),     DIMENSION( ims:ime , 1:nsoil, jms:jme ), &
+         &    INTENT(IN), OPTIONAL ::     SMCMAX3D, BEXP3D, PSISAT3D, DKSAT3D
     REAL(kind=kind_noahmp),    DIMENSION( ims:ime, jms:jme )                     , &
          &   INTENT(IN)       ::                         FDEPTH, &
                                                            AREA, &
@@ -100,8 +111,12 @@ contains
   INTEGER,   DIMENSION( ims:ime, jms:jme )    :: LANDMASK !-1 for water (ice or no ice) and glacial areas, 1 for land where the LSM does its soil moisture calculations.
   
   REAL(kind=kind_noahmp) :: BEXP,DKSAT,PSISAT,SMCMAX,SMCWLT
+  REAL(kind=kind_noahmp), DIMENSION(1:NSOIL) :: SMCMAXK  !porosity of each layer [m3/m3]
+  LOGICAL                :: LAYERED
 
     DELTAT = WTDDT * 60. !timestep in seconds for this calculation
+
+    LAYERED = PRESENT(SMCMAX3D) .AND. PRESENT(BEXP3D) .AND. PRESENT(PSISAT3D) .AND. PRESENT(DKSAT3D)
 
     ZSOIL(0) = 0.
     ZSOIL(1) = -DZS(1)
@@ -147,16 +162,26 @@ contains
        DO I=its,ite
           IF(LANDMASK(I,J).GT.0)THEN
 
+            SMCWLT = NoahmpIO%SMCWLT_TABLE (ISLTYP(I,J))
+            IF (LAYERED) THEN
+               ! per-layer porosity; deep groundwater uses the bottom layer
+               SMCMAXK(1:NSOIL) = SMCMAX3D(I,1:NSOIL,J)
+               SMCMAX = SMCMAXK(NSOIL)
+               BEXP   = BEXP3D  (I,NSOIL,J)
+               DKSAT  = DKSAT3D (I,NSOIL,J)
+               PSISAT = -1.0*PSISAT3D(I,NSOIL,J)
+            ELSE
             BEXP   = NoahmpIO%BEXP_TABLE   (ISLTYP(I,J))
             DKSAT  = NoahmpIO%DKSAT_TABLE  (ISLTYP(I,J))
             PSISAT = -1.0*NoahmpIO%PSISAT_TABLE (ISLTYP(I,J))
             SMCMAX = NoahmpIO%SMCMAX_TABLE (ISLTYP(I,J))
-            SMCWLT = NoahmpIO%SMCWLT_TABLE (ISLTYP(I,J))
 
              IF(IVGTYP(I,J)==NoahmpIO%ISURBAN)THEN
                  SMCMAX = 0.45
                  SMCWLT = 0.40
              ENDIF
+               SMCMAXK(1:NSOIL) = SMCMAX
+            ENDIF
 
 !for deep water table calculate recharge
              IF(WTD(I,J) < ZSOIL(NSOIL)-DZS(NSOIL))THEN
@@ -184,7 +209,7 @@ contains
              SMCEQ(1:NSOIL) = SMOISEQ(I,1:NSOIL,J)
 
 !Update the water table depth and soil moisture
-             CALL UPDATEWTD ( NSOIL, DZS , ZSOIL, SMCEQ, SMCMAX, SMCWLT, PSISAT, BEXP ,I , J , &!in
+             CALL UPDATEWTD ( NSOIL, DZS , ZSOIL, SMCEQ, SMCMAXK, SMCWLT, PSISAT, BEXP ,I , J , &!in
                               TOTWATER, WTD(I,J), SMC, SH2O, SMCWTD(I,J)      , &!inout
                               QSPRING(I,J) ) !out
 
@@ -366,7 +391,7 @@ contains
 ! ==================================================================================================
 ! ----------------------------------------------------------------------
   subroutine UPDATEWTD  (NSOIL,  DZS,  ZSOIL ,SMCEQ                ,& !in
-                         SMCMAX, SMCWLT, PSISAT, BEXP ,ILOC ,JLOC  ,& !in
+                         SMCMAXK, SMCWLT, PSISAT, BEXP ,ILOC ,JLOC  ,& !in
                          TOTWATER, WTD ,SMC, SH2O ,SMCWTD          ,& !inout
                          QSPRING                                 )  !out
 ! ----------------------------------------------------------------------
@@ -375,7 +400,7 @@ contains
 ! input
   INTEGER,                         INTENT(IN) :: NSOIL !no. of soil layers
   INTEGER,                         INTENT(IN) :: ILOC, JLOC
-  REAL(kind=kind_noahmp),                         INTENT(IN)    :: SMCMAX
+  REAL(kind=kind_noahmp),  DIMENSION(       1:NSOIL), INTENT(IN) :: SMCMAXK !porosity of each soil layer [m3/m3]
   REAL(kind=kind_noahmp),                         INTENT(IN)    :: SMCWLT
   REAL(kind=kind_noahmp),                         INTENT(IN)    :: PSISAT
   REAL(kind=kind_noahmp),                         INTENT(IN)    :: BEXP
@@ -401,6 +426,7 @@ contains
   REAL(kind=kind_noahmp)                                        :: DZUP
   REAL(kind=kind_noahmp)                                        :: SMCEQDEEP
   REAL(kind=kind_noahmp), DIMENSION(       1:NSOIL)             :: SICE
+  REAL(kind=kind_noahmp)                                        :: SMCMAX !porosity below the resolved soil (bottom layer) [m3/m3]
 ! -------------------------------------------------------------
 
 
@@ -408,6 +434,10 @@ contains
   QSPRING=0.
 
   SICE = SMC - SH2O
+
+! Porosity can vary by layer (WRF-Hydro SPATIAL_SOIL); the groundwater below
+! the resolved soil takes the bottom layer's value.
+  SMCMAX = SMCMAXK(NSOIL)
 
 iwtd=1
 
@@ -424,34 +454,34 @@ IF(totwater.gt.0.)then
             kwtd=iwtd+1
 
 !max water that fits in the layer
-            maxwatup=dzs(kwtd)*(smcmax-smc(kwtd))
+            maxwatup=dzs(kwtd)*(smcmaxk(kwtd)-smc(kwtd))
 
             if(totwater.le.maxwatup)then
                smc(kwtd) = smc(kwtd) + totwater / dzs(kwtd)
-               smc(kwtd) = min(smc(kwtd),smcmax)
+               smc(kwtd) = min(smc(kwtd),smcmaxk(kwtd))
                if(smc(kwtd).gt.smceq(kwtd))wtd = min ( ( smc(kwtd)*dzs(kwtd) &
-                 - smceq(kwtd)*zsoil(iwtd) + smcmax*zsoil(kwtd) ) / &
-                     ( smcmax-smceq(kwtd) ) , zsoil(iwtd) )
+                 - smceq(kwtd)*zsoil(iwtd) + smcmaxk(kwtd)*zsoil(kwtd) ) / &
+                     ( smcmaxk(kwtd)-smceq(kwtd) ) , zsoil(iwtd) )
                totwater=0.
             else   !water enough to saturate the layer
-              smc(kwtd) = smcmax
+              smc(kwtd) = smcmaxk(kwtd)
               totwater=totwater-maxwatup
               k1=iwtd
               do k=k1,0,-1
                  wtd = zsoil(k)
                  iwtd=k-1
                  if(k.eq.0)exit
-                 maxwatup=dzs(k)*(smcmax-smc(k))
+                 maxwatup=dzs(k)*(smcmaxk(k)-smc(k))
                  if(totwater.le.maxwatup)then
                    smc(k) = smc(k) + totwater / dzs(k)
-                   smc(k) = min(smc(k),smcmax)
+                   smc(k) = min(smc(k),smcmaxk(k))
                    if(smc(k).gt.smceq(k))wtd = min ( ( smc(k)*dzs(k) &
-                     - smceq(k)*zsoil(iwtd) + smcmax*zsoil(k) ) / &
-                     ( smcmax-smceq(k) ) , zsoil(iwtd) )
+                     - smceq(k)*zsoil(iwtd) + smcmaxk(k)*zsoil(k) ) / &
+                     ( smcmaxk(k)-smceq(k) ) , zsoil(iwtd) )
                    totwater=0.
                    exit
                  else
-                    smc(k) = smcmax
+                    smc(k) = smcmaxk(k)
                     totwater=totwater-maxwatup
                  endif
 
@@ -483,16 +513,16 @@ IF(totwater.gt.0.)then
                     wtd=zsoil(k)
                     iwtd=k-1
                     if(k.eq.0)exit
-                    maxwatup=dzs(k)*(smcmax-smc(k))
+                    maxwatup=dzs(k)*(smcmaxk(k)-smc(k))
                     if(totwater.le.maxwatup)then
-                     smc(k) = min(smc(k) + totwater / dzs(k),smcmax)
+                     smc(k) = min(smc(k) + totwater / dzs(k),smcmaxk(k))
                      if(smc(k).gt.smceq(k))wtd = min ( ( smc(k)*dzs(k) &
-                        - smceq(k)*zsoil(iwtd) + smcmax*zsoil(k) ) / &
-                           ( smcmax-smceq(k) ) , zsoil(iwtd) )
+                        - smceq(k)*zsoil(iwtd) + smcmaxk(k)*zsoil(k) ) / &
+                           ( smcmaxk(k)-smceq(k) ) , zsoil(iwtd) )
                      totwater=0.
                      exit
                     else
-                     smc(k) = smcmax
+                     smc(k) = smcmaxk(k)
                      totwater=totwater-maxwatup
                     endif
                 enddo
@@ -530,18 +560,18 @@ IF(totwater.gt.0.)then
                     wtd=zsoil(k)
                     iwtd=k-1
                     if(k.eq.0)exit
-                    maxwatup=dzs(k)*(smcmax-smc(k))
+                    maxwatup=dzs(k)*(smcmaxk(k)-smc(k))
 
                     if(totwater.le.maxwatup)then
                      smc(k) = smc(k) + totwater / dzs(k)
-                     smc(k) = min(smc(k),smcmax)
+                     smc(k) = min(smc(k),smcmaxk(k))
                      if(smc(k).gt.smceq(k))wtd = ( smc(k)*dzs(k) &
-                        - smceq(k)*zsoil(iwtd) + smcmax*zsoil(k) ) / &
-                           ( smcmax-smceq(k) )
+                        - smceq(k)*zsoil(iwtd) + smcmaxk(k)*zsoil(k) ) / &
+                           ( smcmaxk(k)-smceq(k) )
                      totwater=0.
                      exit
                     else
-                     smc(k) = smcmax
+                     smc(k) = smcmaxk(k)
                      totwater=totwater-maxwatup
                     endif
                    enddo
@@ -573,8 +603,8 @@ ELSEIF(totwater.lt.0.)then
                         smc(kwtd) = smc(kwtd) + totwater / dzs(kwtd)
                         if(smc(kwtd).gt.smceq(kwtd))then
                               wtd = ( smc(kwtd)*dzs(kwtd) &
-                                 - smceq(kwtd)*zsoil(iwtd) + smcmax*zsoil(kwtd) ) / &
-                                 ( smcmax-smceq(kwtd) )
+                                 - smceq(kwtd)*zsoil(iwtd) + smcmaxk(kwtd)*zsoil(kwtd) ) / &
+                                 ( smcmaxk(kwtd)-smceq(kwtd) )
                          else
                               wtd=zsoil(kwtd)
                               iwtd=iwtd+1
