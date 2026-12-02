@@ -9,6 +9,9 @@ module SurfaceEnergyFluxVegetatedMod
   use Machine
   use NoahmpVarType
   use ConstantDefineMod
+#ifdef MPP_LAND
+  use module_mpp_land, only : mpp_land_abort
+#endif
   use VaporPressureSaturationMod,          only : VaporPressureSaturation
   use ResistanceAboveCanopyMostMod,        only : ResistanceAboveCanopyMOST
   use ResistanceAboveCanopyChen97Mod,      only : ResistanceAboveCanopyChen97
@@ -207,7 +210,12 @@ contains
        print*, "CanopyHeight = "         , CanopyHeight
        print*, "ZeroPlaneDispSfc = "     , ZeroPlaneDispSfc
        print*, "SnowDepth = "            , SnowDepth
+#ifdef MPP_LAND
+       write(*,*) "Error: ZeroPlaneDisp problem in NoahMP LSM"
+       call mpp_land_abort()  ! a bare stop on one rank leaves the other MPI ranks hung
+#else
        stop "Error: ZeroPlaneDisp problem in NoahMP LSM"
+#endif
     endif
 
     ! prepare for longwave rad.

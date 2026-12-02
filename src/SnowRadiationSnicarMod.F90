@@ -26,6 +26,9 @@ module SnowRadiationSnicarMod
   use Machine
   use NoahmpVarType
   use ConstantDefineMod
+#ifdef MPP_LAND
+  use module_mpp_land, only : mpp_land_abort
+#endif
   use PiecewiseLinearInterp1dMod
 
   implicit none
@@ -294,6 +297,10 @@ contains
     real(kind=kind_noahmp)                              :: smr                ! accumulator for rdif gaussian integration
     real(kind=kind_noahmp)                              :: smt                ! accumulator for tdif gaussian integration
     real(kind=kind_noahmp)                              :: exp_min            ! minimum exponential value
+    real(kind=kind_noahmp)                              :: mu_dir             ! mu_not moved off the alpha/gamma singularity (lm*mu=1)
+    real(kind=kind_noahmp)                              :: lmmu               ! lm*mu
+    real(kind=kind_noahmp)                              :: dEdd_den           ! alpha/gamma denominator 1-(lm*mu)**2
+    real(kind=kind_noahmp)                              :: lmmu_tol = 1.0e-3  ! minimum |1-lm*mu|; see note at the direct-beam solution
     real(kind=kind_noahmp)                              :: difgauspt(1:8)     ! Gaussian integration angle
     real(kind=kind_noahmp)                              :: difgauswt(1:8)     ! Gaussian integration coefficients/weights
 
@@ -604,7 +611,12 @@ contains
              write (*,*) "SNICAR ERROR: snow grain radius of ", snw_rds_lcl(i), " out of bounds."
              write (*,*)  "snl= ", snl_lcl
              write (*,*) "h2osno_total= ", SnowWaterEquiv
+#ifdef MPP_LAND
+             write(*,*) "ERROR in SNICAR grain size"
+             call mpp_land_abort()  ! a bare stop on one rank leaves the other MPI ranks hung
+#else
              stop "ERROR in SNICAR grain size"
+#endif
           endif
        enddo
 
@@ -1316,19 +1328,30 @@ contains
                       rdif_a(i) = (ue**2-c1)*(c1/extins - extins)/ne
                       tdif_a(i) = c4*ue/ne
 
-                      ! evaluate rdir,tdir for direct beam
-                      trnlay(i) = max(exp_min, exp(-ts/mu_not))
+                      ! alpha and gamma below divide by 1-(lm*mu)**2. At lm*mu = 1 the
+                      ! singularity is removable (rdir and tdir stay finite), but near it
+                      ! rdir and tdir come from cancelling terms of order 1/(1-(lm*mu)**2).
+                      ! In single precision, and especially when the compiler contracts
+                      ! the denominator into an FMA, a cosine within a few ulps of 1/lm
+                      ! gave reflectances of order +-10 and stopped the run on the energy
+                      ! conservation check. Keep |1-lm*mu| >= lmmu_tol by moving mu
+                      ! slightly (relative change <= lmmu_tol), and form the denominator
+                      ! as (1-lm*mu)*(1+lm*mu), whose first factor is exact near lm*mu = 1.
+                      mu_dir = mu_not
+                      lmmu   = lm*mu_dir
+                      if (abs(c1 - lmmu) < lmmu_tol) then
+                         mu_dir = (c1 - sign(lmmu_tol, c1 - lmmu))/lm
+                         lmmu   = lm*mu_dir
+                      endif
+                      dEdd_den = (c1 - lmmu)*(c1 + lmmu)
 
+                      ! evaluate rdir,tdir for direct beam
+                      trnlay(i) = max(exp_min, exp(-ts/mu_dir))
 
                       ! Delta-Eddington solution expressions
                       ! Eq. 50: Briegleb and Light 2007; alpha and gamma for direct radiation
-                      if (c1 - lm*lm*mu_not*mu_not /= 0.0) then
-                         alp = cp75*ws*mu_not*((c1 + gs*(c1-ws))/(c1 - lm*lm*mu_not*mu_not))
-                         gam = cp5*ws*((c1 + c3*gs*(c1-ws)*mu_not*mu_not)/(c1-lm*lm*mu_not*mu_not))
-                      else
-                         alp = 0.0
-                         gam = 0.0
-                      endif
+                      alp = cp75*ws*mu_dir*((c1 + gs*(c1-ws))/dEdd_den)
+                      gam = cp5*ws*((c1 + c3*gs*(c1-ws)*mu_dir*mu_dir)/dEdd_den)
                       apg = alp + gam
                       amg = alp - gam
                       rdir(i) = apg*rdif_a(i) +  amg*(tdif_a(i)*trnlay(i) - c1)
@@ -1349,10 +1372,17 @@ contains
                       do ng=1,ngmax
                          mu  = difgauspt(ng)
                          gwt = difgauswt(ng)
+                         ! same singularity guard as for the direct beam above
+                         lmmu = lm*mu
+                         if (abs(c1 - lmmu) < lmmu_tol) then
+                            mu   = (c1 - sign(lmmu_tol, c1 - lmmu))/lm
+                            lmmu = lm*mu
+                         endif
+                         dEdd_den = (c1 - lmmu)*(c1 + lmmu)
                          swt = swt + mu*gwt
                          trn = max(exp_min, exp(-ts/mu))
-                         alp = cp75*ws*mu*((c1 + gs*(c1-ws))/(c1 - lm*lm*mu*mu))
-                         gam = cp5*ws*((c1 + c3*gs*(c1-ws)*mu*mu)/(c1-lm*lm*mu*mu))
+                         alp = cp75*ws*mu*((c1 + gs*(c1-ws))/dEdd_den)
+                         gam = cp5*ws*((c1 + c3*gs*(c1-ws)*mu*mu)/dEdd_den)
                          apg = alp + gam
                          amg = alp - gam
                          rdr = apg*R1 + amg*T1*trn - amg
@@ -1535,7 +1565,12 @@ contains
                       write(*,*) "SNICAR_AD STATS: dust3(0)= ", mss_cnc_aer_lcl(0,7)
                       write(*,*) "SNICAR_AD STATS: dust4(0)= ", mss_cnc_aer_lcl(0,8)
                       write(*,*) "SNICAR_AD STATS: dust5(0)= ", mss_cnc_aer_lcl(0,9)
+#ifdef MPP_LAND
+                      write(*,*) "ERROR in SNICAR absorption"
+                      call mpp_land_abort()  ! a bare stop on one rank leaves the other MPI ranks hung
+#else
                       stop "ERROR in SNICAR absorption"
+#endif
                     endif
                 enddo
 
@@ -1595,7 +1630,12 @@ contains
               write(*,*) "albedo", albedo
               write(*,*) "direct soil albedo",AlbedoSoilDir(1),AlbedoSoilDir(2)
               write(*,*) "diffuse soil albedo",AlbedoSoilDif(1),AlbedoSoilDif(2)
+#ifdef MPP_LAND
+              write(*,*) "ERROR in SNICAR energy conservation"
+              call mpp_land_abort()  ! a bare stop on one rank leaves the other MPI ranks hung
+#else
               stop "ERROR in SNICAR energy conservation"
+#endif
           endif
 
           albout_lcl(LoopInd) = albedo
@@ -1620,7 +1660,12 @@ contains
               write (*,*) "SNICAR STATS: snw_rds(-2)= ", SnowRadius(-2)
               write (*,*) "SNICAR STATS: snw_rds(-1)= ", SnowRadius(-1)
               write (*,*) "SNICAR STATS: snw_rds(0)= ", SnowRadius(0)
+#ifdef MPP_LAND
+              write(*,*) "ERROR in SNICAR too large albedo"
+              call mpp_land_abort()  ! a bare stop on one rank leaves the other MPI ranks hung
+#else
               stop "ERROR in SNICAR too large albedo"
+#endif
 
           endif
 
@@ -1779,14 +1824,24 @@ contains
     if (FlagSwRadType == 1) then
        if (AlbedoSnowDir(1)<0.0 .or. AlbedoSnowDir(2)<0.0 .or. AlbedoSnowDir(1)>1.0 .or. AlbedoSnowDir(2)>1.0)then
           print *,'Error in SNICAR direct snow albedo: ',FlagSwRadType,AlbedoSnowDir(1),AlbedoSnowDir(2),CosSolarZenithAngle
+#ifdef MPP_LAND
+          write(*,*) "Error in SNICAR direct snow albedo"
+          call mpp_land_abort()  ! a bare stop on one rank leaves the other MPI ranks hung
+#else
           stop "Error in SNICAR direct snow albedo"
+#endif
        endif
     endif
 
     if (FlagSwRadType == 2) then
        if (AlbedoSnowDif(1)<0.0 .or. AlbedoSnowDif(2)<0.0 .or. AlbedoSnowDif(1)>1.0 .or. AlbedoSnowDif(2)>1.0)then
           print *,'Error in SNICAR diffuse snow albedo',FlagSwRadType,AlbedoSnowDif(1),AlbedoSnowDif(2),CosSolarZenithAngle
+#ifdef MPP_LAND
+          write(*,*) "Error in SNICAR diffuse snow albedo"
+          call mpp_land_abort()  ! a bare stop on one rank leaves the other MPI ranks hung
+#else
           stop "Error in SNICAR diffuse snow albedo"
+#endif
        endif
     endif
 

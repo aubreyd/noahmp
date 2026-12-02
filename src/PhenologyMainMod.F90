@@ -6,6 +6,9 @@ module PhenologyMainMod
   use Machine
   use NoahmpVarType
   use ConstantDefineMod
+#ifdef MPP_LAND
+  use module_mpp_land, only : mpp_land_abort
+#endif
 
   implicit none
 
@@ -140,7 +143,12 @@ contains
        VegFrac = VegFracAnnMax
     else                                                                                      ! outside existing vegetation options
        write(*,*) "Un-recognized dynamic vegetation option (OptDynamicVeg)... "
+#ifdef MPP_LAND
+       write(*,*) "Error: Namelist parameter OptDynamicVeg unknown"
+       call mpp_land_abort()  ! a bare stop on one rank leaves the other MPI ranks hung
+#else
        stop "Error: Namelist parameter OptDynamicVeg unknown"
+#endif
     endif
     ! use maximum vegetation fraction for crop run
     if ( (OptCropModel > 0) .and. (CropType > 0) ) then

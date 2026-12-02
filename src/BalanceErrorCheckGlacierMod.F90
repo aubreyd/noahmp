@@ -5,6 +5,9 @@ module BalanceErrorCheckGlacierMod
   use Machine
   use NoahmpVarType
   use ConstantDefineMod
+#ifdef MPP_LAND
+  use module_mpp_land, only : mpp_land_abort
+#endif
 
   implicit none
 
@@ -163,7 +166,12 @@ contains
           write(*,*) "sum(RadSwAbsSnowSoilLayer) gridmean             = ", sum(RadSwAbsSnowSoilLayer)
           write(*,*) "RadSwAbsSnowSoilLayer gridmean                  = ", RadSwAbsSnowSoilLayer
           write(*,*) "RadSwAbsGrd-sum(RadSwAbsSnowSoilLayer) gridmean = ", RadSwAbsGrd-sum(RadSwAbsSnowSoilLayer)
+#ifdef MPP_LAND
+          write(*,*) "Error: SNICAR snow albedo radiation budget problem in NoahMP LSM"
+          call mpp_land_abort()  ! a bare stop on one rank leaves the other MPI ranks hung
+#else
           stop "Error: SNICAR snow albedo radiation budget problem in NoahMP LSM"
+#endif
        endif
     endif
 
