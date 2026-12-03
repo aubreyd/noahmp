@@ -160,10 +160,13 @@ contains
        endif
     endif
 
-    if ( (IndAbvWatTbl < NumSoilLayer) .and. (IndAbvWatTbl > 0) ) then
-       SoilMoistureToWT = SoilMoistureSat(IndAbvWatTbl)
-    else if ( (IndAbvWatTbl < NumSoilLayer) .and. (IndAbvWatTbl <= 0) ) then
-       SoilMoistureToWT = SoilMoistureSat(1)
+    ! water table within the resolved soil: the ficticious layer below the
+    ! bottom soil layer is saturated. Use the bottom layer's porosity, since
+    ! SoilMoistureToWT is the lower boundary for layer NumSoilLayer; an upper
+    ! layer's porosity can exceed it when porosity varies with depth and drives
+    ! a spurious upward flux into a saturated column.
+    if ( IndAbvWatTbl < NumSoilLayer ) then
+       SoilMoistureToWT = SoilMoistureSat(NumSoilLayer)
     endif
 
     ! deallocate local arrays to avoid memory leaks
